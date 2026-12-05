@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"html/template"
 	"io/ioutil"
-	"log"
+	"log/slog"
 	"math/rand"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"time"
+
+	"github.com/csmith/envflag/v2"
+	"github.com/csmith/slogflags"
 )
 
 var templates = template.Must(template.ParseFiles(
@@ -22,6 +25,8 @@ var templates = template.Must(template.ParseFiles(
 var images []string
 
 func main() {
+	envflag.Parse()
+	slogflags.Logger(slogflags.WithSetDefault(true))
 	rand.Seed(time.Now().Unix())
 	getImages()
 	mux := http.NewServeMux()
@@ -29,12 +34,12 @@ func main() {
 	mux.HandleFunc("/css", cssHandler)
 	mux.Handle("/images/", checkWebP(http.FileServer(http.Dir("./"))))
 
-	log.Print("Starting server.")
+	slog.Info("Starting server")
 	server := http.Server{
-		Addr:              ":8080",
-		Handler:           requestLogger(mux),
+		Addr:    ":8080",
+		Handler: requestLogger(mux),
 	}
-	go func(){
+	go func() {
 		_ = server.ListenAndServe()
 	}()
 	stop := make(chan os.Signal, 1)
@@ -43,27 +48,23 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
-		log.Fatalf("Unable to shutdown: %s", err.Error())
+		slog.Error("Unable to shutdown", "error", err)
+		os.Exit(1)
 	}
-	log.Print("Finishing server.")
+	slog.Info("Finishing server")
 }
 
 func requestLogger(targetMux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targetMux.ServeHTTP(w, r)
 		requesterIP := r.RemoteAddr
-		log.Printf(
-			"%s\t\t%s\t\t%s\t",
-			requesterIP,
-			r.Method,
-			r.RequestURI,
-		)
+		slog.Info("Request", "remote", requesterIP, "method", r.Method, "uri", r.RequestURI)
 	})
 }
 
 func checkWebP(fn http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		if webp := strings.Contains(req.Header.Get("Accept"),"image/webp"); webp {
+		if webp := strings.Contains(req.Header.Get("Accept"), "image/webp"); webp {
 			webp := req.URL.Path + ".webp"
 			_, err := os.Stat(fmt.Sprintf("./%s", webp))
 			if err == nil {
@@ -77,7 +78,8 @@ func checkWebP(fn http.Handler) http.Handler {
 func getImages() {
 	files, err := ioutil.ReadDir("./images")
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("Unable to read images", "error", err)
+		os.Exit(1)
 	}
 	for _, f := range files {
 		images = append(images, f.Name())
@@ -88,7 +90,7 @@ func cssHandler(writer http.ResponseWriter, _ *http.Request) {
 	writer.Header().Set("Content-Type", "text/css; charset=utf-8")
 	err := templates.ExecuteTemplate(writer, "main.css", images[rand.Intn(len(images))])
 	if err != nil {
-		log.Printf("Fucked up: %s", err.Error())
+		slog.Error("Unable to execute template", "error", err)
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -98,7 +100,7 @@ func indexHandler(writer http.ResponseWriter, request *http.Request) {
 	if request.URL.Path == "/" {
 		err := templates.ExecuteTemplate(writer, "index.html", "")
 		if err != nil {
-			log.Printf("Fucked up: %s", err.Error())
+			slog.Error("Unable to execute template", "error", err)
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -106,6 +108,3 @@ func indexHandler(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusNotFound)
 	}
 }
-
-
-
